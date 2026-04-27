@@ -1,0 +1,103 @@
+version: '3.9'
+
+services:
+  # ── MongoDB ─────────────────────────────────────────
+  mongo:
+    image: mongo:7
+    container_name: shayam-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: shayam
+      MONGO_INITDB_ROOT_PASSWORD: shayam_dev_password
+      MONGO_INITDB_DATABASE: shayam-jewellary
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - shayam-net
+
+  # ── Redis ───────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: shayam-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass shayam_redis_dev
+    volumes:
+      - redis_data:/data
+    networks:
+      - shayam-net
+
+  # ── Backend API ─────────────────────────────────────
+  backend:
+    build:
+      context: ./shayam-jewellary-backend
+      dockerfile: Dockerfile
+    container_name: shayam-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      MONGODB_URI: mongodb://shayam:shayam_dev_password@mongo:27017/shayam-jewellary?authSource=admin
+      REDIS_URL: redis://:shayam_redis_dev@redis:6379
+      JWT_SECRET: dev-jwt-secret-change-in-production-32chars
+      JWT_REFRESH_SECRET: dev-refresh-secret-change-in-production
+      FRONTEND_URL: http://localhost:5173
+      BASE_URL: http://localhost:5000
+    volumes:
+      - ./shayam-jewellary-backend/uploads:/app/uploads
+      - ./shayam-jewellary-backend/logs:/app/logs
+    depends_on:
+      - mongo
+      - redis
+    networks:
+      - shayam-net
+
+  # ── Frontend (dev server) ────────────────────────────
+  frontend:
+    image: node:20-alpine
+    container_name: shayam-frontend
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: http://localhost:5000/api
+      VITE_SOCKET_URL: http://localhost:5000
+    volumes:
+      - ./shayam-jewellary:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - shayam-net
+
+  # ── Nginx (production proxy) ─────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: shayam-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./shayam-jewellary/dist:/usr/share/nginx/html:ro
+    depends_on:
+      - backend
+    networks:
+      - shayam-net
+    profiles:
+      - production  # Only starts with: docker compose --profile production up
+
+volumes:
+  mongo_data:
+  redis_data:
+
+networks:
+  shayam-net:
+    driver: bridge
